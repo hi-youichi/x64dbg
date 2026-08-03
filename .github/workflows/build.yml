@@ -2,6 +2,9 @@ name: Build
 
 on: [push, pull_request]
 
+permissions:
+  contents: read
+
 # Automatically cancel previous runs of this workflow on the same branch
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -140,8 +143,31 @@ jobs:
           curl.exe -L https://github.com/x64dbg/translations/releases/download/translations/qm.zip -o bin\qm.zip
           7z x bin\qm.zip -obin
           cmake -P .\cmake\release.cmake
+          Copy-Item docs\x64dbg.chm release\release\x64dbg.chm
           $timestamp = Get-Date (Get-Date).ToUniversalTime() -Format "yyyy-MM-dd_HH-mm"
+          if ("${{ github.ref_name }}" -like "v*") {
+            $version = "${{ github.ref_name }}"
+          } else {
+            $version = "snapshot-$env:GITHUB_SHA"
+          }
+          echo "version=$version" >> $env:GITHUB_ENV
           echo "timestamp=$timestamp" >> $env:GITHUB_ENV
+
+      - name: Create Release Packages
+        shell: pwsh
+        run: |
+          7z a -tzip -mx=9 "x64dbg-$env:version.zip" ".\release\release\*"
+          7z a -tzip -mx=9 "x64dbg-$env:version-symbols.zip" ".\release\pdb\*"
+          7z a -tzip -mx=9 "x64dbg-$env:version-pluginsdk.zip" ".\release\pluginsdk\*"
+
+      - name: Upload Release Packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-package
+          path: "*.zip"
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
 
       - name: Upload Snapshot
         uses: actions/upload-artifact@v7
@@ -175,3 +201,34 @@ jobs:
           if-no-files-found: error
           include-hidden-files: true
           compression-level: 9
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, package]
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Download Release Packages
+        uses: actions/download-artifact@v8
+        with:
+          name: release-package
+          path: release-package
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $assets = Get-ChildItem release-package -Filter *.zip | ForEach-Object { $_.FullName }
+          gh release create $tag $assets `
+            --repo "${{ github.repository }}" `
+            --title "x64dbg $tag" `
+            --generate-notes `
+            --verify-tag
