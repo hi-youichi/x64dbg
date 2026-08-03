@@ -35,6 +35,11 @@ jobs:
         run: |
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_UNITY_BUILD=ON -DCMAKE_UNITY_BUILD_BATCH_SIZE=6 -DX64DBG_RELEASE=${{ startsWith(github.ref, 'refs/tags/') && 'ON' || 'OFF' }}
           cmake --build build
+          if ("${{ matrix.arch }}" -eq "x64") {
+            Copy-Item bin\x64\x64dbg-cli.exe bin\x64\headless.exe
+          } else {
+            Copy-Item bin\x32\x32dbg-cli.exe bin\x32\headless.exe
+          }
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v7
