@@ -879,6 +879,7 @@ void BpToBridge(const BREAKPOINT* Bp, BRIDGEBP* BridgeBp)
     BridgeBp->slot = (unsigned short)BpToBridgeHwSlot(*Bp);
     BridgeBp->hwSize = (unsigned char)BpToBridgeHwSize(*Bp);
     BridgeBp->typeEx = (unsigned char)BpToBridgeTypeEx(*Bp);
+    BridgeBp->memSize = Bp->memsize;
 }
 
 void BpCacheSave(JSON Root)

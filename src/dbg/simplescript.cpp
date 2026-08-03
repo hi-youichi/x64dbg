@@ -918,6 +918,23 @@ void ScriptResume()
     SetEvent(scriptYieldedEvent());
 }
 
+void ScriptPause()
+{
+    if(scriptState.load() != SCRIPT_RUNNING)
+        return;
+    gScriptInterruptReason = ScriptInterrupt::YieldDebugEvent;
+}
+
+SCRIPTSTATE ScriptGetState()
+{
+    return scriptState.load();
+}
+
+int ScriptGetIp()
+{
+    return scriptIp;
+}
+
 SCRIPTLINETYPE ScriptGetLineTypeLocked(int line)
 {
     SHARED_ACQUIRE(LockScriptLineMap);

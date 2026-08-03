@@ -437,6 +437,9 @@ static void registercommands()
     dbgcmdnew("scriptcmd", cbScriptCmd, false); // execute a script command
     dbgcmdnew("scriptrun", cbScriptRun, false); // run the currently-loaded script
     dbgcmdnew("scriptexec", cbScriptExec, false); // run a script file
+    dbgcmdnew("scriptabort", cbScriptAbort, false); // abort the currently-running script
+    dbgcmdnew("scriptpause", cbScriptPause, false); // pause the currently-running script
+    dbgcmdnew("scriptresume", cbScriptResume, false); // resume a paused script
     dbgcmdnew("testassert", cbInstrTestAssert, false); // test assertion
     dbgcmdnew("testfinalize", cbInstrTestFinalize, false); // test finalization
     dbgcmdnew("testscript", cbInstrTestScript, false); // internal startup test script wrapper
@@ -715,6 +718,29 @@ public:
     std::vector<std::string> plugins;
     bool testing = false;
     bool help = false;
+    String cliFormat;
+    bool cliDetachOnExit = false;
+    bool cliKillOnExit = false;
+    bool cliServer = false;
+    String cliServerListen;
+    String cliServerToken;
+    String cliTokenFile;
+    String cliServerReadonlyToken;
+    String cliServerPort;
+    String cliServerCertificate;
+    String cliServerKey;
+    String cliServerMaxClients;
+    String cliServerMaxQueuedBytes;
+    String cliServerMaxRequestsPerSecond;
+    String cliServerAuditFile;
+    String cliServerAuditMaxBytes;
+    String cliCommand;
+    String cliScript;
+    String cliTimeout;
+    String cliWaitFor;
+    bool cliNoInitialBreak = false;
+    String cliJsonlFile;
+    String cliArgs;
 
     CommandlineArguments() : ArgumentParser(ArchValue("x32dbg", "x64dbg"))
     {
@@ -726,11 +752,40 @@ public:
         addString("-tid", tid, "Thread Identifier (TID) of the thread to resume after attaching (PLMDebug).");
         addString("-event", event, "Handle to an Event Object to signal on attach (JIT).");
         addString("-userdir", userDir, "Explicit user directory. This is handled before debugger start-up and is accepted here for completeness.");
+        addString("--user-dir", userDir, "Explicit user directory for the headless host.");
 
         addString("-c", command, "Command to execute Specifies the initial debugger command to run at start-up.");
         addString("-cf", commandFile, "Specifies the path and name of a script file. This script file is executed as soon as the debugger is started.");
         addStrings("-plugin", plugins, "Preload a plugin by direct path. Can be specified multiple times.");
         addBool("-testing", testing, "Enable one-shot testing mode.");
+
+        // Host-only CLI options. The headless frontend consumes these; the
+        // debugger accepts them here so they do not get rejected while the
+        // command line is parsed a second time during DbgInit.
+        addString("--format", cliFormat, "Headless CLI output format.");
+        addBool("--detach-on-exit", cliDetachOnExit, "Headless CLI detach policy.");
+        addBool("--kill-on-exit", cliKillOnExit, "Headless CLI kill policy.");
+        addBool("--server", cliServer, "Headless WebSocket agent server.");
+        addString("--server-listen", cliServerListen, "Headless WebSocket listen address.");
+        addString("--server-token", cliServerToken, "Headless WebSocket authentication token.");
+        addString("--token-file", cliTokenFile, "Headless WebSocket control token file.");
+        addString("--server-readonly-token", cliServerReadonlyToken, "Headless WebSocket read-only token.");
+        addString("--server-port", cliServerPort, "Headless WebSocket listen port.");
+        addString("--server-cert", cliServerCertificate, "Headless WebSocket TLS certificate.");
+        addString("--server-key", cliServerKey, "Headless WebSocket TLS private key.");
+        addString("--server-max-clients", cliServerMaxClients, "Headless WebSocket maximum clients.");
+        addString("--server-max-queued-bytes", cliServerMaxQueuedBytes, "Headless WebSocket per-client send queue limit.");
+        addString("--server-max-requests-per-second", cliServerMaxRequestsPerSecond, "Headless WebSocket per-client request rate limit.");
+        addString("--server-audit-file", cliServerAuditFile, "Headless WebSocket JSONL audit file.");
+        addString("--server-audit-max-bytes", cliServerAuditMaxBytes, "Headless WebSocket audit rotation size.");
+        addString("--command", cliCommand, "Headless batch command.");
+        addString("--script", cliScript, "Headless batch script.");
+        addString("--timeout", cliTimeout, "Headless batch timeout.");
+        addString("--wait-for", cliWaitFor, "Headless batch debugger state to wait for.");
+        addBool("--no-initial-break", cliNoInitialBreak, "Automatically continue the first entry break.");
+        addString("--jsonl-file", cliJsonlFile, "Headless JSONL output file.");
+        addString("--cwd", workingDir, "Headless target working directory.");
+        addString("--args", cliArgs, "Headless target argument string.");
 
         addString("-p", pid, "Alias for -pid.");
         addString("-a", pid, "Alias for -pid.");
@@ -759,6 +814,19 @@ static const char* parseCommandlineArguments(CommandlineArguments & args)
     catch(const std::exception & e)
     {
         return _strdup(StringUtils::sprintf("Error: %s\n\nHelp:\n%s\n", e.what(), args.helpStr().c_str()).c_str());
+    }
+    if(!args.cliArgs.empty())
+    {
+        // CommandLineToArgvW treats the first token as argv[0]. Prefix a
+        // synthetic executable name so --args represents target arguments.
+        auto argumentText = StringUtils::Utf8ToUtf16("x64dbg-cli " + args.cliArgs);
+        int argumentCount = 0;
+        auto argumentVector = std::unique_ptr<wchar_t* [], decltype(&::LocalFree)>(
+            CommandLineToArgvW(argumentText.c_str(), &argumentCount), ::LocalFree);
+        if(!argumentVector)
+            return _strdup("Error: --args could not be parsed.\n");
+        for(int i = 1; i < argumentCount; ++i)
+            args.arguments.push_back(StringUtils::Utf16ToUtf8(argumentVector[i]));
     }
     if(args.help)
         return _strdup(args.helpStr().c_str());

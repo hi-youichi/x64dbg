@@ -1,0 +1,4 @@
+// x64dbg CLI analysis script for dns_demo.exe
+bp resolve_hostname
+bp ws2_32!getaddrinfo
+run

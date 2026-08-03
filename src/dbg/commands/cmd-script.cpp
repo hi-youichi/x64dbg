@@ -59,6 +59,24 @@ bool cbScriptExec(int argc, char* argv[])
     return ScriptExecAwait(argv[1], false);
 }
 
+bool cbScriptAbort(int argc, char* argv[])
+{
+    ScriptInterruptAwait(ScriptInterrupt::AbortUser);
+    return true;
+}
+
+bool cbScriptPause(int argc, char* argv[])
+{
+    ScriptPause();
+    return true;
+}
+
+bool cbScriptResume(int argc, char* argv[])
+{
+    ScriptResume();
+    return true;
+}
+
 static bool cbGenericLog(int argc, char* argv[], void(*logputs)(const char* msg))
 {
     if(argc == 1)  //just log newline

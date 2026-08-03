@@ -20,6 +20,7 @@ static CRITICAL_SECTION csIni;
 static CRITICAL_SECTION csTranslate;
 static bool bDisableGUIUpdate;
 static bool bIsHeadless;
+static int gGuiInitResult = 0;
 
 #define CHECK_GUI_UPDATE_DISABLED \
     if (bDisableGUIUpdate) \
@@ -241,6 +242,14 @@ BRIDGE_IMPEXP const wchar_t* BridgeInit(BRIDGE_CONFIG* config)
     LOADEXPORT(_dbg_dbgcmddirectexec);
     LOADEXPORT(_dbg_getbranchdestination);
     LOADEXPORT(_dbg_sendmessage);
+    LOADEXPORT(_dbg_gettracerecords);
+    LOADEXPORT(_dbg_getfunctionlist);
+    LOADEXPORT(_dbg_getannotations);
+    LOADEXPORT(_dbg_getmoduleinspect);
+    LOADEXPORT(_dbg_getmodulepe);
+    LOADEXPORT(_dbg_getscriptstatus);
+    LOADEXPORT(_dbg_getpluginlist);
+    LOADEXPORT(_dbg_plugincommandexists);
 
     // GUI
     if(config->hGuiModule != nullptr)
@@ -298,13 +307,18 @@ BRIDGE_IMPEXP const wchar_t* BridgeStart()
     if(!_dbg_dbginit || !_gui_guiinit)
         return L"\"_dbg_dbginit\" || \"_gui_guiinit\" was not loaded yet, call BridgeInit!";
     _dbg_sendmessage(DBG_INITIALIZE_LOCKS, nullptr, nullptr); //initialize locks before any other thread than the main thread are started
-    _gui_guiinit(0, nullptr); //remove arguments
+    gGuiInitResult = _gui_guiinit(0, nullptr); //remove arguments
     if(!BridgeSettingFlush())
         return L"Failed to save settings!";
     _dbg_sendmessage(DBG_DEINITIALIZE_LOCKS, nullptr, nullptr); //deinitialize locks when only one thread is left (hopefully)
     DeleteCriticalSection(&csIni);
     DeleteCriticalSection(&csTranslate);
     return nullptr;
+}
+
+BRIDGE_IMPEXP int BridgeGetGuiInitResult()
+{
+    return gGuiInitResult;
 }
 
 BRIDGE_IMPEXP bool BridgeIsHeadless()
@@ -591,6 +605,60 @@ BRIDGE_IMPEXP bool DbgIsValidExpression(const char* expression)
 BRIDGE_IMPEXP bool DbgIsDebugging()
 {
     return _dbg_isdebugging();
+}
+
+BRIDGE_IMPEXP bool DbgGetTraceRecords(char** records)
+{
+    if(records == nullptr)
+        return false;
+    return _dbg_gettracerecords(records);
+}
+
+BRIDGE_IMPEXP bool DbgGetFunctionList(int offset, int limit, char** records)
+{
+    if(records == nullptr)
+        return false;
+    return _dbg_getfunctionlist(offset, limit, records);
+}
+
+BRIDGE_IMPEXP bool DbgGetAnnotations(int offset, int limit, char** records)
+{
+    if(records == nullptr)
+        return false;
+    return _dbg_getannotations(offset, limit, records);
+}
+
+BRIDGE_IMPEXP bool DbgGetModuleInspect(const char* module, const char* kind, int offset, int limit, char** records)
+{
+    if(records == nullptr)
+        return false;
+    return _dbg_getmoduleinspect(module, kind, offset, limit, records);
+}
+
+BRIDGE_IMPEXP bool DbgGetModulePe(const char* module, char** records)
+{
+    if(records == nullptr)
+        return false;
+    return _dbg_getmodulepe(module, records);
+}
+
+BRIDGE_IMPEXP bool DbgGetScriptStatus(char** records)
+{
+    if(records == nullptr)
+        return false;
+    return _dbg_getscriptstatus(records);
+}
+
+BRIDGE_IMPEXP bool DbgGetPluginList(char** records)
+{
+    if(records == nullptr)
+        return false;
+    return _dbg_getpluginlist(records);
+}
+
+BRIDGE_IMPEXP bool DbgPluginCommandExists(int pluginHandle, const char* command)
+{
+    return _dbg_plugincommandexists(pluginHandle, command);
 }
 
 BRIDGE_IMPEXP bool DbgIsJumpGoingToExecute(duint addr)
@@ -1185,6 +1253,11 @@ BRIDGE_IMPEXP void DbgGetThreadList(THREADLIST* list)
     _dbg_sendmessage(DBG_GET_THREAD_LIST, list, 0);
 }
 
+BRIDGE_IMPEXP bool DbgGetThreadContext(DWORD threadId, THREADCONTEXT* context)
+{
+    return _dbg_sendmessage(DBG_GET_THREAD_CONTEXT, reinterpret_cast<void*>(static_cast<uintptr_t>(threadId)), context) != 0;
+}
+
 BRIDGE_IMPEXP void DbgSettingsUpdated()
 {
     _dbg_sendmessage(DBG_SETTINGS_UPDATED, 0, 0);
@@ -1561,6 +1634,18 @@ BRIDGE_IMPEXP DWORD DbgGetProcessId()
 BRIDGE_IMPEXP DWORD DbgGetThreadId()
 {
     return (DWORD)_dbg_sendmessage(DBG_GET_THREAD_ID, nullptr, nullptr);
+}
+
+BRIDGE_IMPEXP DWORD DbgGetLastProcessExitCode()
+{
+    return (DWORD)_dbg_sendmessage(DBG_GET_LAST_PROCESS_EXIT_CODE, nullptr, nullptr);
+}
+
+BRIDGE_IMPEXP bool DbgGetLastException(EXCEPTION_DEBUG_INFO* exceptionInfo)
+{
+    if(exceptionInfo == nullptr || !DbgIsDebugging())
+        return false;
+    return !!_dbg_sendmessage(DBG_GET_LAST_EXCEPTION, exceptionInfo, nullptr);
 }
 
 BRIDGE_IMPEXP duint DbgGetPebAddress(DWORD ProcessId)

@@ -53,8 +53,10 @@ include("cmake/VSFlags.cmake")
 # Packages
 find_package(Qt5 REQUIRED
 	COMPONENTS
+		Core
 		Widgets
 		WinExtras
+		WebSockets
 )
 
 # Subdirectory: src/zydis_wrapper
@@ -1101,6 +1103,14 @@ endif()
 # Target: headless
 set(headless_SOURCES
 	cmake.toml
+	"src/headless/agent_server.cpp"
+	"src/headless/agent_server.h"
+	"src/headless/cli_lifecycle.cpp"
+	"src/headless/cli_lifecycle.h"
+	"src/headless/cli_options.cpp"
+	"src/headless/cli_options.h"
+	"src/headless/cli_output.cpp"
+	"src/headless/cli_output.h"
 	"src/headless/headless.cpp"
 	"src/headless/signaturecheck.cpp"
 	"src/headless/stringutils.cpp"
@@ -1113,12 +1123,20 @@ add_executable(headless)
 target_sources(headless PRIVATE ${headless_SOURCES})
 source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${headless_SOURCES})
 
+if(CMAKE_SIZEOF_VOID_P EQUAL 4) # x86
+	target_compile_options(headless PRIVATE
+		"/Od"
+	)
+endif()
+
 if(NOT TARGET bridge)
 	message(FATAL_ERROR "Target \"bridge\" referenced by \"headless\" does not exist!")
 endif()
 
 target_link_libraries(headless PRIVATE
 	bridge
+	Qt5::Core
+	Qt5::WebSockets
 )
 
 if(MSVC) # msvc
@@ -1131,9 +1149,63 @@ add_dependencies(headless
 	exe
 )
 
+if(CMAKE_SIZEOF_VOID_P EQUAL 4) # x86
+	set_target_properties(headless PROPERTIES
+		OUTPUT_NAME
+			x32dbg-cli
+	)
+endif()
+
+if(CMAKE_SIZEOF_VOID_P EQUAL 8) # x64
+	set_target_properties(headless PROPERTIES
+		OUTPUT_NAME
+			x64dbg-cli
+	)
+endif()
+
 get_directory_property(CMKR_VS_STARTUP_PROJECT DIRECTORY ${PROJECT_SOURCE_DIR} DEFINITION VS_STARTUP_PROJECT)
 if(NOT CMKR_VS_STARTUP_PROJECT)
 	set_property(DIRECTORY ${PROJECT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT headless)
+endif()
+
+set(CMKR_TARGET headless)
+include("cmake/headless-deps.cmake")
+
+# Target: supervisor
+set(supervisor_SOURCES
+	cmake.toml
+	"src/supervisor/main.cpp"
+	"src/supervisor/supervisor.cpp"
+	"src/supervisor/supervisor.h"
+)
+
+add_executable(supervisor)
+
+target_sources(supervisor PRIVATE ${supervisor_SOURCES})
+source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${supervisor_SOURCES})
+
+target_link_libraries(supervisor PRIVATE
+	Qt5::Core
+	Qt5::WebSockets
+)
+
+if(CMAKE_SIZEOF_VOID_P EQUAL 4) # x86
+	set_target_properties(supervisor PROPERTIES
+		OUTPUT_NAME
+			x32dbg-supervisor
+	)
+endif()
+
+if(CMAKE_SIZEOF_VOID_P EQUAL 8) # x64
+	set_target_properties(supervisor PROPERTIES
+		OUTPUT_NAME
+			x64dbg-supervisor
+	)
+endif()
+
+get_directory_property(CMKR_VS_STARTUP_PROJECT DIRECTORY ${PROJECT_SOURCE_DIR} DEFINITION VS_STARTUP_PROJECT)
+if(NOT CMKR_VS_STARTUP_PROJECT)
+	set_property(DIRECTORY ${PROJECT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT supervisor)
 endif()
 
 # Target: launcher

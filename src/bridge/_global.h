@@ -37,6 +37,14 @@ typedef int (*DBGGETBPLIST)(BPXTYPE type, BPMAP* bplist);
 typedef bool (*DBGDBGCMDEXECDIRECT)(const char* cmd);
 typedef duint(*DBGGETBRANCHDESTINATION)(duint addr);
 typedef duint(*DBGSENDMESSAGE)(DBGMSG type, void* param1, void* param2);
+typedef bool (*DBGGETTRACERECORDS)(char** records);
+typedef bool (*DBGGETFUNCTIONLIST)(int offset, int limit, char** records);
+typedef bool (*DBGGETANNOTATIONS)(int offset, int limit, char** records);
+typedef bool (*DBGGETMODULEINSPECT)(const char* module, const char* kind, int offset, int limit, char** records);
+typedef bool (*DBGGETMODULEPE)(const char* module, char** records);
+typedef bool (*DBGGETSCRIPTSTATUS)(char** records);
+typedef bool (*DBGGETPLUGINLIST)(char** records);
+typedef bool (*DBGPLUGINCOMMANDEXISTS)(int pluginHandle, const char* command);
 
 //DBG functions
 extern DBGDBGINIT _dbg_dbginit;
@@ -61,5 +69,13 @@ extern DBGGETBPLIST _dbg_getbplist;
 extern DBGDBGCMDEXECDIRECT _dbg_dbgcmddirectexec;
 extern DBGGETBRANCHDESTINATION _dbg_getbranchdestination;
 extern DBGSENDMESSAGE _dbg_sendmessage;
+extern DBGGETTRACERECORDS _dbg_gettracerecords;
+extern DBGGETFUNCTIONLIST _dbg_getfunctionlist;
+extern DBGGETANNOTATIONS _dbg_getannotations;
+extern DBGGETMODULEINSPECT _dbg_getmoduleinspect;
+extern DBGGETMODULEPE _dbg_getmodulepe;
+extern DBGGETSCRIPTSTATUS _dbg_getscriptstatus;
+extern DBGGETPLUGINLIST _dbg_getpluginlist;
+extern DBGPLUGINCOMMANDEXISTS _dbg_plugincommandexists;
 
 #endif // _GLOBAL_H

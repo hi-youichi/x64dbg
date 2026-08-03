@@ -25,7 +25,7 @@ inline HOST_STARTUP_OPTIONS ParseHostStartupOptions()
             break;
 
         std::wstring value;
-        if(arg == L"-userdir")
+        if(arg == L"-userdir" || arg == L"--user-dir")
         {
             if(i + 1 >= argc)
                 continue;
@@ -34,6 +34,10 @@ inline HOST_STARTUP_OPTIONS ParseHostStartupOptions()
         else if(arg.rfind(L"-userdir=", 0) == 0)
         {
             value = arg.substr(9);
+        }
+        else if(arg.rfind(L"--user-dir=", 0) == 0)
+        {
+            value = arg.substr(11);
         }
         else
             continue;

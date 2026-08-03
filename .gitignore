@@ -18,6 +18,12 @@
 .idea/
 build*/
 cmake-build*/
+.tools/
+/demo-output/
+/demo/*.exe
+/demo/*.obj
+/demo/*.pdb
+/demo/*.ilk
 
 # Extensions/files
 *.sdf

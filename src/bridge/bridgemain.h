@@ -65,6 +65,7 @@ BRIDGE_IMPEXP HMODULE BridgeLoadLibraryCheckedA(const char* szDll, bool allowFai
 /// </summary>
 /// <returns>On error it returns a non-null error message.</returns>
 BRIDGE_IMPEXP const wchar_t* BridgeStart();
+BRIDGE_IMPEXP int BridgeGetGuiInitResult();
 
 /// <summary>
 /// Returns true when running with the headless host.
@@ -301,6 +302,7 @@ typedef enum
     DBG_DISASM_AT,                  // param1=duint addr,                 param2=DISASM_INSTR* instr
     DBG_STACK_COMMENT_GET,          // param1=duint addr,                param2=STACK_COMMENT* comment
     DBG_GET_THREAD_LIST,            // param1=THREADALLINFO* list,       param2=unused
+    DBG_GET_THREAD_CONTEXT,         // param1=DWORD thread id,            param2=THREADCONTEXT* context
     DBG_SETTINGS_UPDATED,           // param1=unused,                    param2=unused
     DBG_DISASM_FAST_AT,             // param1=duint addr,                param2=BASIC_INSTRUCTION_INFO* basicinfo
     DBG_MENU_ENTRY_CLICKED,         // param1=int hEntry,                param2=unused
@@ -354,6 +356,8 @@ typedef enum
     DBG_GET_THREAD_HANDLE,          // param1=unused,                    param2=unused
     DBG_GET_PROCESS_ID,             // param1=unused,                    param2=unused
     DBG_GET_THREAD_ID,              // param1=unused,                    param2=unused
+    DBG_GET_LAST_PROCESS_EXIT_CODE, // param1=unused,                    param2=unused
+    DBG_GET_LAST_EXCEPTION,         // param1=EXCEPTION_DEBUG_INFO*,      param2=unused
     DBG_GET_PEB_ADDRESS,            // param1=DWORD ProcessId,           param2=unused
     DBG_GET_TEB_ADDRESS,            // param1=DWORD ThreadId,            param2=unused
     DBG_ANALYZE_FUNCTION,           // param1=BridgeCFGraphList* graph,  param2=duint entry
@@ -631,6 +635,7 @@ typedef struct
     char logCondition[MAX_CONDITIONAL_EXPR_SIZE];
     char commandText[MAX_CONDITIONAL_TEXT_SIZE];
     char commandCondition[MAX_CONDITIONAL_EXPR_SIZE];
+    duint memSize;
 } BRIDGEBP;
 
 typedef struct
@@ -1023,6 +1028,36 @@ typedef struct
 
 typedef struct
 {
+    duint cax;
+    duint ccx;
+    duint cdx;
+    duint cbx;
+    duint csp;
+    duint cbp;
+    duint csi;
+    duint cdi;
+#ifdef _WIN64
+    duint r8;
+    duint r9;
+    duint r10;
+    duint r11;
+    duint r12;
+    duint r13;
+    duint r14;
+    duint r15;
+#endif
+    duint cip;
+    duint eflags;
+    duint dr0;
+    duint dr1;
+    duint dr2;
+    duint dr3;
+    duint dr6;
+    duint dr7;
+} THREADCONTEXT;
+
+typedef struct
+{
     duint value; //displacement / addrvalue (rip-relative)
     MEMORY_SIZE size; //byte/word/dword/qword
     char mnemonic[MAX_MNEMONIC_SIZE];
@@ -1141,6 +1176,18 @@ BRIDGE_IMPEXP bool DbgCmdExecDirect(const char* cmd);
 BRIDGE_IMPEXP bool DbgMemMap(MEMMAP* memmap);
 BRIDGE_IMPEXP bool DbgIsValidExpression(const char* expression);
 BRIDGE_IMPEXP bool DbgIsDebugging();
+/// <summary>Returns the current TraceRecord coverage as JSON allocated by BridgeAlloc.</summary>
+BRIDGE_IMPEXP bool DbgGetTraceRecords(char** records);
+/// <summary>Returns paginated debugger function metadata as JSON allocated by BridgeAlloc.</summary>
+BRIDGE_IMPEXP bool DbgGetFunctionList(int offset, int limit, char** records);
+/// <summary>Returns paginated comments, labels and bookmarks as JSON allocated by BridgeAlloc.</summary>
+BRIDGE_IMPEXP bool DbgGetAnnotations(int offset, int limit, char** records);
+/// <summary>Returns paginated module sections/imports/exports as JSON allocated by BridgeAlloc.</summary>
+BRIDGE_IMPEXP bool DbgGetModuleInspect(const char* module, const char* kind, int offset, int limit, char** records);
+BRIDGE_IMPEXP bool DbgGetModulePe(const char* module, char** records);
+BRIDGE_IMPEXP bool DbgGetScriptStatus(char** records);
+BRIDGE_IMPEXP bool DbgGetPluginList(char** records);
+BRIDGE_IMPEXP bool DbgPluginCommandExists(int pluginHandle, const char* command);
 BRIDGE_IMPEXP bool DbgIsJumpGoingToExecute(duint addr);
 BRIDGE_IMPEXP bool DbgGetLabelAt(duint addr, SEGMENTREG segment, char* text);
 BRIDGE_IMPEXP bool DbgSetLabelAt(duint addr, const char* text);
@@ -1182,6 +1229,7 @@ BRIDGE_IMPEXP duint DbgModBaseFromName(const char* name);
 BRIDGE_IMPEXP void DbgDisasmAt(duint addr, DISASM_INSTR* instr);
 BRIDGE_IMPEXP bool DbgStackCommentGet(duint addr, STACK_COMMENT* comment);
 BRIDGE_IMPEXP void DbgGetThreadList(THREADLIST* list);
+BRIDGE_IMPEXP bool DbgGetThreadContext(DWORD threadId, THREADCONTEXT* context);
 BRIDGE_IMPEXP void DbgSettingsUpdated();
 BRIDGE_IMPEXP bool DbgIsTesting();
 BRIDGE_IMPEXP void DbgDisasmFastAt(duint addr, BASIC_INSTRUCTION_INFO* basicinfo);
@@ -1233,6 +1281,9 @@ BRIDGE_IMPEXP HANDLE DbgGetProcessHandle();
 BRIDGE_IMPEXP HANDLE DbgGetThreadHandle();
 BRIDGE_IMPEXP DWORD DbgGetProcessId();
 BRIDGE_IMPEXP DWORD DbgGetThreadId();
+BRIDGE_IMPEXP DWORD DbgGetLastProcessExitCode();
+/// <summary>Copies the last debugger exception record, if one is available.</summary>
+BRIDGE_IMPEXP bool DbgGetLastException(EXCEPTION_DEBUG_INFO* exceptionInfo);
 BRIDGE_IMPEXP duint DbgGetPebAddress(DWORD ProcessId);
 BRIDGE_IMPEXP duint DbgGetTebAddress(DWORD ThreadId);
 BRIDGE_IMPEXP bool DbgAnalyzeFunction(duint entry, BridgeCFGraphList* graph);

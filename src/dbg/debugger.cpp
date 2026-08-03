@@ -1696,10 +1696,18 @@ static void cbCreateProcess(CREATE_PROCESS_DEBUG_INFO* CreateProcessInfo)
     plugincbcall(CB_CREATEPROCESS, &callbackInfo);
 }
 
+static std::atomic<DWORD> gLastProcessExitCode{ STILL_ACTIVE };
+
+DWORD DbgGetLastProcessExitCodeInternal()
+{
+    return gLastProcessExitCode.load();
+}
+
 static void cbExitProcess(EXIT_PROCESS_DEBUG_INFO* ExitProcess)
 {
     {
         auto exitCode = ExitProcess->dwExitCode;
+        gLastProcessExitCode.store(exitCode);
         auto exitDescription = StringUtils::sprintf("0x%X (%d)", exitCode, exitCode);
         if((exitCode & 0x80000000) != 0)
         {
@@ -2225,8 +2233,8 @@ static void cbException(EXCEPTION_DEBUG_INFO* ExceptionData)
     PLUG_CB_EXCEPTION callbackInfo;
     callbackInfo.Exception = ExceptionData;
     unsigned int ExceptionCode = ExceptionData->ExceptionRecord.ExceptionCode;
-    GuiSetLastException(ExceptionCode);
     lastExceptionInfo = *ExceptionData;
+    GuiSetLastException(ExceptionCode);
 
     if(bBreakInExpected && dwBreakInThreadId != 0 &&
             GetDebugData()->dwThreadId == dwBreakInThreadId &&

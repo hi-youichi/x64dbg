@@ -295,6 +295,31 @@ bool pluginisloaded(const char* pluginName)
     return false;
 }
 
+void pluginlist(std::vector<PLUG_DATA>& plugins)
+{
+    SHARED_ACQUIRE(LockPluginList);
+    plugins = gPluginList;
+}
+
+void plugincommands(std::vector<PLUG_COMMAND>& commands)
+{
+    SHARED_ACQUIRE(LockPluginList);
+    commands = gPluginCommandList;
+}
+
+bool plugincommandexists(int pluginHandle, const char* command)
+{
+    if(command == nullptr || *command == '\0')
+        return false;
+    SHARED_ACQUIRE(LockPluginList);
+    for(const auto& item : gPluginCommandList)
+    {
+        if(item.pluginHandle == pluginHandle && _stricmp(item.command, command) == 0)
+            return true;
+    }
+    return false;
+}
+
 /**
 \brief Loads a plugin from the plugin directory.
 \param pluginName Name of the plugin.
@@ -833,6 +858,7 @@ void plugincbcall(CBTYPE cbType, void* callbackInfo)
     for(const auto & currentCallback : cbList)
         currentCallback.cbPlugin(cbType, callbackInfo);
 }
+
 
 /**
 \brief Checks if any callbacks are registered

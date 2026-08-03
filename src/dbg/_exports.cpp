@@ -39,9 +39,20 @@
 #include "typevisitor.h"
 #include "testing.h"
 
+#include <iomanip>
+#include <sstream>
+#include <map>
+
 static bool bOnlyCipAutoComments = false;
 static bool bNoSourceLineAutoComments = false;
 static TITAN_ENGINE_CONTEXT_t lastContext;
+
+static std::string moduleInspectAddress(duint address)
+{
+    std::ostringstream stream;
+    stream << "0x" << std::uppercase << std::hex << address;
+    return stream.str();
+}
 
 extern "C" DLL_EXPORT duint _dbg_memfindbaseaddr(duint addr, duint* size)
 {
@@ -94,6 +105,377 @@ extern "C" DLL_EXPORT bool _dbg_valfromstring(const char* string, duint* value)
 extern "C" DLL_EXPORT bool _dbg_isdebugging()
 {
     return dbgisdebugging();
+}
+
+extern "C" DLL_EXPORT bool _dbg_gettracerecords(char** records)
+{
+    if(records == nullptr)
+        return false;
+    *records = nullptr;
+    JSON root = json_object();
+    if(root == nullptr)
+        return false;
+    TraceRecord.saveToDb(root);
+    char* serialized = json_dumps(root, JSON_COMPACT);
+    if(serialized == nullptr)
+    {
+        json_decref(root);
+        return false;
+    }
+    const auto length = strlen(serialized);
+    *records = static_cast<char*>(BridgeAlloc(length + 1));
+    memcpy(*records, serialized, length + 1);
+    json_free(serialized);
+    json_decref(root);
+    return true;
+}
+
+extern "C" DLL_EXPORT bool _dbg_getfunctionlist(int offset, int limit, char** records)
+{
+    if(records == nullptr || offset < 0 || limit < 1 || limit > 4096)
+        return false;
+    *records = nullptr;
+    std::vector<FUNCTIONSINFO> functions;
+    FunctionGetList(functions);
+    const auto begin = (std::min)(static_cast<size_t>(offset), functions.size());
+    const auto end = (std::min)(begin + static_cast<size_t>(limit), functions.size());
+    JSON root = json_object();
+    JSON items = json_array();
+    if(root == nullptr || items == nullptr)
+    {
+        if(root) json_decref(root);
+        if(items) json_decref(items);
+        return false;
+    }
+    json_object_set_new(root, "total", json_integer(static_cast<json_int_t>(functions.size())));
+    json_object_set_new(root, "offset", json_integer(offset));
+    json_object_set_new(root, "limit", json_integer(limit));
+    for(size_t index = begin; index < end; ++index)
+    {
+        const auto& function = functions[index];
+        JSON item = json_object();
+        json_object_set_new(item, "start", json_string(moduleInspectAddress(function.start).c_str()));
+        json_object_set_new(item, "end", json_string(moduleInspectAddress(function.end).c_str()));
+        json_object_set_new(item, "parent", json_string(moduleInspectAddress(function.parent).c_str()));
+        json_object_set_new(item, "instruction_count", json_integer(function.instructioncount));
+        json_object_set_new(item, "manual", json_boolean(function.manual));
+        json_object_set_new(item, "module", json_string(function.mod().c_str()));
+        json_array_append_new(items, item);
+    }
+    json_object_set_new(root, "functions", items);
+    if(end < functions.size())
+        json_object_set_new(root, "next_offset", json_integer(static_cast<json_int_t>(end)));
+    else
+        json_object_set_new(root, "next_offset", json_null());
+    char* serialized = json_dumps(root, JSON_COMPACT);
+    json_decref(root);
+    if(serialized == nullptr)
+        return false;
+    const auto length = strlen(serialized);
+    *records = static_cast<char*>(BridgeAlloc(length + 1));
+    memcpy(*records, serialized, length + 1);
+    json_free(serialized);
+    return true;
+}
+
+extern "C" DLL_EXPORT bool _dbg_getannotations(int offset, int limit, char** records)
+{
+    if(records == nullptr || offset < 0 || limit < 1 || limit > 4096)
+        return false;
+    *records = nullptr;
+    struct Annotation
+    {
+        std::string comment;
+        std::string label;
+        std::string module;
+        bool bookmark = false;
+    };
+    std::map<duint, Annotation> annotations;
+    std::vector<COMMENTSINFO> comments;
+    std::vector<LABELSINFO> labels;
+    std::vector<BOOKMARKSINFO> bookmarks;
+    CommentGetList(comments);
+    LabelGetList(labels);
+    BookmarkGetList(bookmarks);
+    for(const auto& item : comments)
+        annotations[item.addr].comment = item.text;
+    for(const auto& item : labels)
+        annotations[item.addr].label = item.text;
+    for(const auto& item : bookmarks)
+        annotations[item.addr].bookmark = true;
+    for(auto& item : annotations)
+    {
+        char module[MAX_MODULE_SIZE] = {};
+        if(ModNameFromAddr(item.first, module, false))
+            item.second.module = module;
+    }
+    const auto begin = (std::next)(annotations.begin(), (std::min)(static_cast<size_t>(offset), annotations.size()));
+    const auto endIndex = (std::min)(static_cast<size_t>(offset) + static_cast<size_t>(limit), annotations.size());
+    auto end = annotations.begin();
+    std::advance(end, endIndex);
+    JSON root = json_object();
+    JSON items = json_array();
+    if(root == nullptr || items == nullptr)
+    {
+        if(root) json_decref(root);
+        if(items) json_decref(items);
+        return false;
+    }
+    json_object_set_new(root, "total", json_integer(static_cast<json_int_t>(annotations.size())));
+    json_object_set_new(root, "offset", json_integer(offset));
+    json_object_set_new(root, "limit", json_integer(limit));
+    for(auto it = begin; it != end; ++it)
+    {
+        JSON item = json_object();
+        json_object_set_new(item, "address", json_string(moduleInspectAddress(it->first).c_str()));
+        json_object_set_new(item, "module", json_string(it->second.module.c_str()));
+        json_object_set_new(item, "comment", json_string(it->second.comment.c_str()));
+        json_object_set_new(item, "label", json_string(it->second.label.c_str()));
+        json_object_set_new(item, "bookmark", json_boolean(it->second.bookmark));
+        json_array_append_new(items, item);
+    }
+    json_object_set_new(root, "annotations", items);
+    if(endIndex < annotations.size())
+        json_object_set_new(root, "next_offset", json_integer(static_cast<json_int_t>(endIndex)));
+    else
+        json_object_set_new(root, "next_offset", json_null());
+    char* serialized = json_dumps(root, JSON_COMPACT);
+    json_decref(root);
+    if(serialized == nullptr)
+        return false;
+    const auto length = strlen(serialized);
+    *records = static_cast<char*>(BridgeAlloc(length + 1));
+    memcpy(*records, serialized, length + 1);
+    json_free(serialized);
+    return true;
+}
+
+extern "C" DLL_EXPORT bool _dbg_getscriptstatus(char** records)
+{
+    if(records == nullptr)
+        return false;
+    *records = nullptr;
+    const auto state = ScriptGetState();
+    const char* stateName = "unknown";
+    switch(state)
+    {
+    case SCRIPT_PAUSED: stateName = "paused"; break;
+    case SCRIPT_STEPPING: stateName = "stepping"; break;
+    case SCRIPT_RUNNING: stateName = "running"; break;
+    }
+    JSON root = json_object();
+    if(root == nullptr)
+        return false;
+    json_object_set_new(root, "state", json_string(stateName));
+    json_object_set_new(root, "ip", json_integer(ScriptGetIp()));
+    char* serialized = json_dumps(root, JSON_COMPACT);
+    json_decref(root);
+    if(serialized == nullptr)
+        return false;
+    const auto length = strlen(serialized);
+    *records = static_cast<char*>(BridgeAlloc(length + 1));
+    memcpy(*records, serialized, length + 1);
+    json_free(serialized);
+    return true;
+}
+
+extern "C" DLL_EXPORT bool _dbg_getpluginlist(char** records)
+{
+    if(records == nullptr)
+        return false;
+    *records = nullptr;
+    std::vector<PLUG_DATA> plugins;
+    std::vector<PLUG_COMMAND> commands;
+    pluginlist(plugins);
+    plugincommands(commands);
+    JSON root = json_object();
+    JSON items = json_array();
+    if(root == nullptr || items == nullptr)
+    {
+        if(root) json_decref(root);
+        if(items) json_decref(items);
+        return false;
+    }
+    json_object_set_new(root, "total", json_integer(static_cast<json_int_t>(plugins.size())));
+    for(const auto& plugin : plugins)
+    {
+        JSON item = json_object();
+        json_object_set_new(item, "handle", json_integer(plugin.initStruct.pluginHandle));
+        json_object_set_new(item, "name", json_string(plugin.initStruct.pluginName));
+        json_object_set_new(item, "path", json_string(plugin.plugpath));
+        json_object_set_new(item, "sdk_version", json_integer(plugin.initStruct.sdkVersion));
+        json_object_set_new(item, "plugin_version", json_integer(plugin.initStruct.pluginVersion));
+        JSON pluginCommands = json_array();
+        for(const auto& command : commands)
+        {
+            if(command.pluginHandle == plugin.initStruct.pluginHandle)
+                json_array_append_new(pluginCommands, json_string(command.command));
+        }
+        json_object_set_new(item, "commands", pluginCommands);
+        json_array_append_new(items, item);
+    }
+    json_object_set_new(root, "plugins", items);
+    char* serialized = json_dumps(root, JSON_COMPACT);
+    json_decref(root);
+    if(serialized == nullptr)
+        return false;
+    const auto length = strlen(serialized);
+    *records = static_cast<char*>(BridgeAlloc(length + 1));
+    memcpy(*records, serialized, length + 1);
+    json_free(serialized);
+    return true;
+}
+
+extern "C" DLL_EXPORT bool _dbg_plugincommandexists(int pluginHandle, const char* command)
+{
+    return plugincommandexists(pluginHandle, command);
+}
+
+extern "C" DLL_EXPORT bool _dbg_getmodulepe(const char* module, char** records)
+{
+    if(records == nullptr || module == nullptr || *module == '\0')
+        return false;
+    *records = nullptr;
+    duint address = 0;
+    if(!valfromstring(module, &address))
+        address = ModBaseFromName(module);
+    else
+        address = ModBaseFromAddr(address);
+    const auto info = address ? ModInfoFromAddr(address) : nullptr;
+    if(info == nullptr || info->headers == nullptr)
+        return false;
+    const auto entryRva = HEADER_FIELD(info->headers, AddressOfEntryPoint);
+    JSON root = json_object();
+    if(root == nullptr)
+        return false;
+    json_object_set_new(root, "module", json_string(info->name));
+    json_object_set_new(root, "path", json_string(info->path));
+    json_object_set_new(root, "base", json_integer(static_cast<json_int_t>(info->base)));
+    json_object_set_new(root, "size", json_integer(static_cast<json_int_t>(info->size)));
+    json_object_set_new(root, "bitness", json_integer(IMAGE64(info->headers) ? 64 : IMAGE32(info->headers) ? 32 : 0));
+    json_object_set_new(root, "machine", json_integer(info->headers->FileHeader.Machine));
+    json_object_set_new(root, "characteristics", json_integer(info->headers->FileHeader.Characteristics));
+    json_object_set_new(root, "timestamp", json_integer(info->headers->FileHeader.TimeDateStamp));
+    json_object_set_new(root, "image_base", json_integer(static_cast<json_int_t>(info->headerImageBase)));
+    json_object_set_new(root, "entry_rva", json_integer(entryRva));
+    json_object_set_new(root, "entry_point", json_integer(static_cast<json_int_t>(info->base + entryRva)));
+    json_object_set_new(root, "image_size", json_integer(HEADER_FIELD(info->headers, SizeOfImage)));
+    json_object_set_new(root, "section_alignment", json_integer(HEADER_FIELD(info->headers, SectionAlignment)));
+    json_object_set_new(root, "file_alignment", json_integer(HEADER_FIELD(info->headers, FileAlignment)));
+    json_object_set_new(root, "subsystem", json_integer(HEADER_FIELD(info->headers, Subsystem)));
+    json_object_set_new(root, "size_of_headers", json_integer(HEADER_FIELD(info->headers, SizeOfHeaders)));
+    json_object_set_new(root, "checksum", json_integer(HEADER_FIELD(info->headers, CheckSum)));
+    json_object_set_new(root, "dll_characteristics", json_integer(HEADER_FIELD(info->headers, DllCharacteristics)));
+    char* serialized = json_dumps(root, JSON_COMPACT);
+    json_decref(root);
+    if(serialized == nullptr)
+        return false;
+    const auto length = strlen(serialized);
+    *records = static_cast<char*>(BridgeAlloc(length + 1));
+    memcpy(*records, serialized, length + 1);
+    json_free(serialized);
+    return true;
+}
+
+extern "C" DLL_EXPORT bool _dbg_getmoduleinspect(const char* module, const char* kind, int offset, int limit, char** records)
+{
+    if(records == nullptr || module == nullptr || kind == nullptr || offset < 0 || limit < 1 || limit > 1000)
+        return false;
+    *records = nullptr;
+
+    duint address = 0;
+    if(!valfromstring(module, &address))
+        address = ModBaseFromName(module);
+    else
+        address = ModBaseFromAddr(address);
+    auto info = address ? ModInfoFromAddr(address) : nullptr;
+    if(info == nullptr)
+        return false;
+
+    enum class InspectKind
+    {
+        Sections,
+        Imports,
+        Exports,
+    } inspectKind;
+    if(_stricmp(kind, "sections") == 0)
+        inspectKind = InspectKind::Sections;
+    else if(_stricmp(kind, "imports") == 0)
+        inspectKind = InspectKind::Imports;
+    else if(_stricmp(kind, "exports") == 0)
+        inspectKind = InspectKind::Exports;
+    else
+        return false;
+
+    size_t total = 0;
+    switch(inspectKind)
+    {
+    case InspectKind::Sections: total = info->sections.size(); break;
+    case InspectKind::Imports: total = info->imports.size(); break;
+    case InspectKind::Exports: total = info->exports.size(); break;
+    }
+    const auto begin = static_cast<size_t>(offset) < total ? static_cast<size_t>(offset) : total;
+    const auto end = begin + (static_cast<size_t>(limit) < total - begin ? static_cast<size_t>(limit) : total - begin);
+    JSON root = json_object();
+    JSON items = json_array();
+    if(root == nullptr || items == nullptr)
+    {
+        if(root) json_decref(root);
+        if(items) json_decref(items);
+        return false;
+    }
+    json_object_set_new(root, "module", json_string(module));
+    json_object_set_new(root, "kind", json_string(kind));
+    json_object_set_new(root, "total", json_integer(static_cast<json_int_t>(total)));
+    json_object_set_new(root, "offset", json_integer(offset));
+    json_object_set_new(root, "limit", json_integer(limit));
+
+    for(size_t index = begin; index < end; ++index)
+    {
+        JSON item = json_object();
+        if(inspectKind == InspectKind::Sections)
+        {
+            const auto& section = info->sections[index];
+            json_object_set_new(item, "name", json_string(section.name));
+            json_object_set_new(item, "address", json_string(moduleInspectAddress(section.addr).c_str()));
+            json_object_set_new(item, "size", json_string(moduleInspectAddress(section.size).c_str()));
+        }
+        else if(inspectKind == InspectKind::Imports)
+        {
+            const auto& import = info->imports[index];
+            const auto importModule = import.moduleIndex < info->importModules.size()
+                ? info->importModules[import.moduleIndex].c_str() : "";
+            json_object_set_new(item, "module", json_string(importModule));
+            json_object_set_new(item, "name", json_string(import.name.c_str()));
+            json_object_set_new(item, "address", json_string(moduleInspectAddress(info->base + import.iatRva).c_str()));
+            json_object_set_new(item, "ordinal", json_integer(static_cast<json_int_t>(import.ordinal)));
+        }
+        else
+        {
+            const auto& exportInfo = info->exports[index];
+            json_object_set_new(item, "name", json_string(exportInfo.name.c_str()));
+            json_object_set_new(item, "address", json_string(moduleInspectAddress(info->base + exportInfo.rva).c_str()));
+            json_object_set_new(item, "ordinal", json_integer(static_cast<json_int_t>(exportInfo.ordinal)));
+            json_object_set_new(item, "forwarded", json_boolean(exportInfo.forwarded));
+            if(exportInfo.forwarded)
+                json_object_set_new(item, "forward", json_string(exportInfo.forwardName.c_str()));
+        }
+        json_array_append_new(items, item);
+    }
+    json_object_set_new(root, "items", items);
+    if(end < total)
+        json_object_set_new(root, "next_offset", json_integer(static_cast<json_int_t>(end)));
+    else
+        json_object_set_new(root, "next_offset", json_null());
+    char* serialized = json_dumps(root, JSON_COMPACT);
+    json_decref(root);
+    if(serialized == nullptr)
+        return false;
+    const auto length = strlen(serialized);
+    *records = static_cast<char*>(BridgeAlloc(length + 1));
+    memcpy(*records, serialized, length + 1);
+    json_free(serialized);
+    return true;
 }
 
 extern "C" DLL_EXPORT bool _dbg_isjumpgoingtoexecute(duint addr)
@@ -915,6 +1297,7 @@ extern "C" DLL_EXPORT duint _dbg_sendmessage(DBGMSG type, void* param1, void* pa
         case DBG_GET_FUNCTIONS:
         case DBG_SETTINGS_UPDATED:
         case DBG_GET_THREAD_LIST:
+        case DBG_GET_THREAD_CONTEXT:
         case DBG_WIN_EVENT:
         case DBG_WIN_EVENT_GLOBAL:
         case DBG_RELEASE_ENCODE_TYPE_BUFFER:
@@ -1052,6 +1435,46 @@ extern "C" DLL_EXPORT duint _dbg_sendmessage(DBGMSG type, void* param1, void* pa
     case DBG_GET_THREAD_LIST:
     {
         ThreadGetList((THREADLIST*)param1);
+    }
+    break;
+
+    case DBG_GET_THREAD_CONTEXT:
+    {
+        const auto threadId = static_cast<DWORD>(reinterpret_cast<ULONG_PTR>(param1));
+        const auto threadHandle = ThreadGetHandle(threadId);
+        auto context = static_cast<THREADCONTEXT*>(param2);
+        if(!threadHandle || !context)
+            return 0;
+        TITAN_ENGINE_CONTEXT_t fullContext{};
+        if(!GetFullContextDataEx(threadHandle, &fullContext))
+            return 0;
+        context->cax = fullContext.cax;
+        context->ccx = fullContext.ccx;
+        context->cdx = fullContext.cdx;
+        context->cbx = fullContext.cbx;
+        context->csp = fullContext.csp;
+        context->cbp = fullContext.cbp;
+        context->csi = fullContext.csi;
+        context->cdi = fullContext.cdi;
+#ifdef _WIN64
+        context->r8 = fullContext.r8;
+        context->r9 = fullContext.r9;
+        context->r10 = fullContext.r10;
+        context->r11 = fullContext.r11;
+        context->r12 = fullContext.r12;
+        context->r13 = fullContext.r13;
+        context->r14 = fullContext.r14;
+        context->r15 = fullContext.r15;
+#endif
+        context->cip = fullContext.cip;
+        context->eflags = fullContext.eflags;
+        context->dr0 = fullContext.dr0;
+        context->dr1 = fullContext.dr1;
+        context->dr2 = fullContext.dr2;
+        context->dr3 = fullContext.dr3;
+        context->dr6 = fullContext.dr6;
+        context->dr7 = fullContext.dr7;
+        return 1;
     }
     break;
 
@@ -1543,6 +1966,22 @@ extern "C" DLL_EXPORT duint _dbg_sendmessage(DBGMSG type, void* param1, void* pa
     case DBG_GET_THREAD_ID:
     {
         return duint(GetDebugData()->dwThreadId);
+    }
+    break;
+
+    case DBG_GET_LAST_PROCESS_EXIT_CODE:
+    {
+        return duint(DbgGetLastProcessExitCodeInternal());
+    }
+    break;
+
+    case DBG_GET_LAST_EXCEPTION:
+    {
+        if(param1 == nullptr || !DbgIsDebugging())
+            return 0;
+        auto* exceptionInfo = static_cast<EXCEPTION_DEBUG_INFO*>(param1);
+        *exceptionInfo = getLastExceptionInfo();
+        return exceptionInfo->ExceptionRecord.ExceptionCode != 0;
     }
     break;
 
